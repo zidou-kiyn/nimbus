@@ -1,7 +1,7 @@
 #!/bin/bash
 # Nimbus · 云服务器工具箱  https://github.com/zidou-kiyn/nimbus
 # Copyright 2026 zidou-kiyn. Licensed under Apache-2.0; derived from kejilion/sh, see NOTICE.
-sh_v="1.2.28"
+sh_v="1.2.29"
 
 
 gl_hui='\e[37m'
@@ -787,10 +787,12 @@ save_iptables_rules() {
 		fi
 	fi
 	check_crontab_installed || return 1
+	# root crontab 默认 PATH 不含 /usr/sbin，开机恢复时可能找不到 iptables-restore
+	local restore_path='PATH=/usr/sbin:/usr/bin:/sbin:/bin'
 	crontab -l | grep -v 'iptables-restore' | grep -v 'ip6tables-restore' | crontab - > /dev/null 2>&1 || return 1
-	(crontab -l ; echo '@reboot iptables-restore < /etc/iptables/rules.v4') | crontab - > /dev/null 2>&1 || return 1
+	(crontab -l ; echo "@reboot $restore_path iptables-restore -w 5 < /etc/iptables/rules.v4") | crontab - > /dev/null 2>&1 || return 1
 	if [ -n "${rules6_temp:-}" ]; then
-		(crontab -l ; echo '@reboot ip6tables-restore < /etc/iptables/rules.v6') | crontab - > /dev/null 2>&1 || return 1
+		(crontab -l ; echo "@reboot $restore_path ip6tables-restore -w 5 < /etc/iptables/rules.v6") | crontab - > /dev/null 2>&1 || return 1
 	fi
 
 }

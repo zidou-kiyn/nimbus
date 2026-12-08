@@ -27,3 +27,13 @@ Nimbus 从 [kejilion/sh](https://github.com/kejilion/sh) 的 `5edce6d`（2026-10
 | 2026-10-31 | `38b9fcd` `36ad597` | fix：LinuxMirrors `[[:ascii:]]` 正则兼容 | 可移植 | v1.2.27：上游两个函数合并为 `nb_linuxmirrors`，替换 9 处 `bash <(curl …linuxmirrors.cn…)`。实测 glibc 不支持该字符类，bash 5.3（Ubuntu 26.04）下精简模式进度条刷屏报错；替换成的 `[\ -~]` 在 C / C.UTF-8 以外的语言环境不含字母，只是走 LinuxMirrors 的慢速分支 |
 | 2026-11-03 | `9110407` | fix(web)：清理端口时不误杀出站连接 | 不适用 | `stop_containers_or_kill_process` 随 LDNMP 已删除，nimbus 没有按端口杀进程 |
 | 2026-11-05 ~ 11-06 | `91c4902` `c589d05` `37df2ea` `68f8455` `022f294` `8561216` `0d3eed2` `ee444be` `9836a92` `cfd9f24` `0fff141` `1faee13` | KPanel 站点访问密码：结构化操作、继承策略检查、加载失败时拒绝访问、受保护站点校验后重载 | 不适用 | KPanel / LDNMP 已删除 |
+| 2026-11-08 ~ 11-15 | `e1fb56c` `287306b` | 每周多语言翻译更新 ×2 | 不适用 | 只改 `en/jp/kr/tw` 版本 |
+| 2026-11-10 | `2442a02` | fix(firewall)：对齐 ping 改动与重启恢复 | 部分可移植 | v1.2.29：只移植开机恢复那半。`save_iptables_rules` 写 `@reboot iptables-restore < …`，root crontab 默认 PATH 是 `/usr/bin:/bin`（Debian 13 cron 3.0pl1 二进制里写死，实测两台机器），`iptables-restore` 在 `/usr/sbin`，重启后规则恢复会失败；现改为带 `PATH=…` 和 `-w 5`，v4 / v6 都是。PING 那半是改走 KPanel 网页事务，`iptables_panel_ping_action` 依赖已删除的 `kpanel_system_resource_*`，不适用 |
+| 2026-11-10 ~ 11-24 | `fa24362` `282013e` `adcd34c` `e5da88c` | 上游发版 4.5.18 ~ 4.5.21 | 不适用 | 只改上游版本号；附带改动都在 `nginx_config_update` / WAF / LDNMP |
+| 2026-11-10 | `935d28c` | docs：记录 4.5.19 下载修复 | 不适用 | 只改 `kejilion_sh_log.txt` |
+| 2026-11-11 | `614c687` `496bd49` | IP 反代端口的自签 HTTPS | 不适用 | nginx / LDNMP 已删除 |
+| 2026-11-16 | `f3a5265` | fix(apps)：更新时保留原生入口容器 | 不适用 | KPanel apps 已删除 |
+| 2026-11-19 | `142feee` | fix(waf)：Nginx 更新时忽略维护状态 | 不适用 | WAF / nginx 更新已删除 |
+| 2026-11-24 | `8abccaed` | fix(nginx)：滚动更新与恢复点保留 | 不适用 | 主体是 `nginx_config_update` 里的 Python；`break_end` 加状态参数只在 LDNMP 备份 / 还原 / 更新调用点传值（`break_end "$xxx_rc"`），nimbus 没有那些调用点，单独加参数是死代码 |
+| 2026-11-24 | `5bd551b` | fix(ldnmp)：恢复与站点还原自助化 | 不适用 | LDNMP 与 nginx 更新已删除；`break_end` 的 130 分支同上 |
+| 2026-11-24 | `cd10a6b` | fix(wordpress)：优化时保留配置权限 | 不适用 | LDNMP 已删除 |

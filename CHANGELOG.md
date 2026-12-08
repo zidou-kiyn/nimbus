@@ -214,3 +214,8 @@ Komari 探针安装前检查面板能否连接。
 1.系统工具 20「智能切换更新源」在海外 Ubuntu 上会切到官方源，LinuxMirrors 这时把安全更新源写成 https:///ubuntu/（缺主机名），之后 apt update 报错，也收不到安全更新。现在换源时直接指定官方安全源：x86 用 security.ubuntu.com，ARM 用 ports.ubuntu.com。
 2.已经换坏的机器，更新后重新执行一次「智能切换更新源」即可恢复。国内（华为云镜像）和 Debian 不受影响。
 ------------------------
+2026-12-09   v1.2.29
+同步上游修复：防火墙规则的开机恢复更可靠。
+1.保存防火墙规则时写入的开机自启行带上 PATH=/usr/sbin:/usr/bin:/sbin:/bin 和 iptables-restore -w 5。root crontab 默认 PATH 不含 /usr/sbin，重启后可能找不到 iptables-restore，规则没有恢复。（上游 2442a02）
+2.IPv6 的 ip6tables-restore 同样处理。之前用旧写法添加的 crontab 行会在下次保存规则时被自动替换，重启一次生效。
+------------------------
