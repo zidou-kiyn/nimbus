@@ -37,3 +37,7 @@ Nimbus 从 [kejilion/sh](https://github.com/kejilion/sh) 的 `5edce6d`（2026-10
 | 2026-11-24 | `8abccaed` | fix(nginx)：滚动更新与恢复点保留 | 不适用 | 主体是 `nginx_config_update` 里的 Python；`break_end` 加状态参数只在 LDNMP 备份 / 还原 / 更新调用点传值（`break_end "$xxx_rc"`），nimbus 没有那些调用点，单独加参数是死代码 |
 | 2026-11-24 | `5bd551b` | fix(ldnmp)：恢复与站点还原自助化 | 不适用 | LDNMP 与 nginx 更新已删除；`break_end` 的 130 分支同上 |
 | 2026-11-24 | `cd10a6b` | fix(wordpress)：优化时保留配置权限 | 不适用 | LDNMP 已删除 |
+| 2026-12-11 | `9cabf91` | 系统信息显示主机虚拟化类型 | 可移植 | v1.2.30：`linux_info` 使用 `systemd-detect-virt`，无输出时回退到 `lscpu` |
+| 2026-12-12 | `e32292e` | TCP 调优保留全局套接字默认值 | 不适用 | 已删除 `_kernel_optimize_core` 和 `network-optimize.sh`，Nimbus 不写 `net.core.rmem_default` / `wmem_default` |
+| 2026-12-12 | `d16d3b3` | 发布 4.5.23 | 不适用 | 只改上游版本号、日志和中文版 |
+| 2026-12-13 | `c0d0bfb` | 验证 socket 激活下的 SSH 端口变更 | 需改写 | v1.2.30：在 v1.2.5 的基础上改用原生 systemctl 传递完整参数，只读展示配置，检查端口占用和 sshd 监听，失败时恢复 SSH 配置并同步 fail2ban；不移植 KPanel |

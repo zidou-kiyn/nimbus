@@ -1,7 +1,7 @@
 #!/bin/bash
 # Nimbus · 云服务器工具箱  https://github.com/zidou-kiyn/nimbus
 # Copyright 2026 zidou-kiyn. Licensed under Apache-2.0; derived from kejilion/sh, see NOTICE.
-sh_v="1.2.29"
+sh_v="1.2.30"
 
 
 gl_hui='\e[37m'
@@ -2221,18 +2221,24 @@ nb_sshd_dropin_neutralize() {
 	done
 }
 
+nb_ssh_mode() {
+	if [ -d /run/systemd/system ] && command systemctl is-active --quiet ssh.socket 2>/dev/null; then
+		echo socket
+	else
+		echo service
+	fi
+}
+
 restart_ssh() {
-	if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
-		if systemctl is-active --quiet ssh.socket 2>/dev/null || systemctl is-enabled --quiet ssh.socket 2>/dev/null; then
-			systemctl daemon-reload || return 1
-			systemctl restart ssh.socket || return 1
-			systemctl restart ssh.service >/dev/null 2>&1 || true
-			return 0
+	if [ -d /run/systemd/system ] && type -P systemctl >/dev/null; then
+		if [ "${1:-$(nb_ssh_mode)}" = socket ]; then
+			command systemctl daemon-reload && command systemctl restart ssh.socket ssh.service
+			return $?
 		fi
 		local unit
 		for unit in ssh sshd; do
-			if systemctl cat "$unit.service" >/dev/null 2>&1; then
-				systemctl restart "$unit.service"
+			if command systemctl cat "$unit.service" >/dev/null 2>&1; then
+				command systemctl restart "$unit.service"
 				return $?
 			fi
 		done
@@ -2246,26 +2252,6 @@ restart_ssh() {
 	fi
 }
 
-
-
-correct_ssh_config() {
-
-	local sshd_config="/etc/ssh/sshd_config"
-
-
-	if grep -Eq "^\s*PasswordAuthentication\s+no" "$sshd_config"; then
-		sed -i -e 's/^\s*#\?\s*PermitRootLogin .*/PermitRootLogin prohibit-password/' \
-			   -e 's/^\s*#\?\s*PasswordAuthentication .*/PasswordAuthentication no/' \
-			   -e 's/^\s*#\?\s*PubkeyAuthentication .*/PubkeyAuthentication yes/' \
-			   -e 's/^\s*#\?\s*ChallengeResponseAuthentication .*/ChallengeResponseAuthentication no/' "$sshd_config"
-	else
-		sed -i -e 's/^\s*#\?\s*PermitRootLogin .*/PermitRootLogin yes/' \
-			   -e 's/^\s*#\?\s*PasswordAuthentication .*/PasswordAuthentication yes/' \
-			   -e 's/^\s*#\?\s*PubkeyAuthentication .*/PubkeyAuthentication yes/' "$sshd_config"
-	fi
-
-	nb_sshd_dropin_neutralize
-}
 
 
 # 在 firewalld 中放行端口（运行中：立即生效并写入永久配置；未运行：只写永久配置，防止开机自启后拦截新端口）
@@ -2289,58 +2275,68 @@ nb_nft_custom_tables() {
 		| grep -vE '^(ip|ip6|inet|arp|bridge) (filter|nat|mangle|raw|security)$|f2b-table|^inet firewalld$|docker'
 }
 
+nb_ssh_wait_listener() {
+	local attempt
+	for attempt in {1..10}; do
+		ss -H -ltnp "sport = :$1" 2>/dev/null | grep -F '"sshd"' >/dev/null && return 0
+		sleep 0.2
+	done
+	return 1
+}
+
 new_ssh_port() {
+	local new_port=$1 config=/etc/ssh/sshd_config backup sshd_bin mode listeners nft_tables
+	[[ $new_port =~ ^[0-9]{1,5}$ ]] && (( 10#$new_port >= 1 && 10#$new_port <= 65535 )) || return 1
+	new_port=$((10#$new_port))
+	if [ ! -f "$config" ] || [ -L "$config" ]; then
+		echo "无法安全修改 $config：文件不存在或为符号链接。"
+		return 1
+	fi
+	if ! listeners=$(ss -H -ltnp "sport = :$new_port"); then
+		echo "无法检查 TCP 端口，请确认已安装 ss（iproute2）。"
+		return 1
+	fi
+	if [ -n "$listeners" ] && grep -Fv '"sshd"' <<<"$listeners" >/dev/null; then
+		echo "TCP 端口 $new_port 已被占用，未修改 SSH 配置。"
+		return 1
+	fi
 
-  local new_port=$1 sshd_bin out rc
+	mode=$(nb_ssh_mode)
+	if [ "$mode" = socket ] && [ ! -d /run/sshd ]; then
+		mkdir -p -m 0755 /run/sshd || return 1
+	fi
+	sshd_bin=$(command -v sshd 2>/dev/null || echo /usr/sbin/sshd)
+	"$sshd_bin" -t || return 1
+	backup="$config.bak.$(date +%Y%m%d-%H%M%S)"
+	cp -p "$config" "$backup" || return 1
+	open_port "$new_port" || return 1
+	nb_firewalld_allow_port "$new_port" || return 1
 
-  # 先放行新端口，再改配置、重启 sshd：防火墙放行失败时 sshd_config 保持原样
-  open_port "$new_port" || return 1
-  # 不再卸载 firewalld：RHEL 系上 dnf remove firewalld 会连带卸掉 fail2ban；改为在 firewalld 里放行新端口
-  nb_firewalld_allow_port "$new_port" || return 1
-  remove iptables-persistent ufw iptables-services > /dev/null 2>&1
+	if ! sed -i -e "1i Port $new_port" -e '/^[[:space:]]*[Pp][Oo][Rr][Tt][[:space:]=]/d' "$config" ||
+		! grep -Fxq "Port $new_port" "$config" || ! "$sshd_bin" -t; then
+		echo "SSH 配置写入或校验失败，请保持当前会话，正在还原配置。"
+		cp -p "$backup" "$config" || echo "还原失败，请检查 $backup"
+		return 1
+	fi
 
-  cp /etc/ssh/sshd_config /etc/ssh/sshd_config.bak
+	if ! restart_ssh "$mode" || ! nb_ssh_wait_listener "$new_port"; then
+		echo -e "${gl_hong}SSH 重启失败或 sshd 未监听端口 $new_port${gl_bai}，请保持当前会话，正在恢复原配置。"
+		if ! cp -p "$backup" "$config" || ! restart_ssh "$mode"; then
+			echo "恢复失败，请检查 $backup 和 SSH 服务状态。"
+		fi
+		f2b_sync_ssh_port
+		return 1
+	fi
 
-  sed -i '/^\s*#\?\s*Port\s\+/d' /etc/ssh/sshd_config
-  sed -i "1i Port $new_port" /etc/ssh/sshd_config
-
-  correct_ssh_config
-
-  # 配置有误时还原，避免重启后 sshd 起不来
-  sshd_bin=$(command -v sshd 2>/dev/null || echo /usr/sbin/sshd)
-  if [ -x "$sshd_bin" ] && ! out=$("$sshd_bin" -t 2>&1) && ! echo "$out" | grep -qi 'privilege separation'; then
-    cp /etc/ssh/sshd_config.bak /etc/ssh/sshd_config
-    echo "sshd 配置检查失败，已还原 /etc/ssh/sshd_config："
-    echo "$out"
-    return 1
-  fi
-
-  restart_ssh
-  rc=$?
-  # 无论重启是否成功，sshd_config 已改，先同步 fail2ban
-  f2b_sync_ssh_port
-  if [ $rc -ne 0 ]; then
-    echo -e "${gl_hong}重启 SSH 服务失败${gl_bai}，请保持当前会话，检查 systemctl status ssh / sshd"
-    return 1
-  fi
-
-  sleep 1
-  if command -v ss >/dev/null 2>&1 && ! ss -Htln 2>/dev/null | awk '{print $4}' | grep -qE "[:.]${new_port}\$"; then
-    echo -e "${gl_hong}未检测到端口 $new_port 在监听${gl_bai}，请保持当前会话，检查 systemctl status ssh / sshd"
-    return 1
-  fi
-
-  echo "SSH 端口已修改为: $new_port"
-  local nft_tables
-  nft_tables=$(nb_nft_custom_tables | paste -sd, -)
-  if [ -n "$nft_tables" ]; then
-    echo -e "${gl_huang}注意：${gl_bai}检测到自定义 nftables 规则（${nft_tables}）。"
-    echo "nimbus 只在 iptables / firewalld 中放行了 TCP $new_port，不会改你的 nftables 配置；"
-    echo "请确认这些规则也放行了新端口，否则用新端口可能连不上。"
-  fi
-
-  sleep 1
-
+	f2b_sync_ssh_port
+	echo "SSH 端口已修改为: $new_port"
+	nft_tables=$(nb_nft_custom_tables | paste -sd, -)
+	if [ -n "$nft_tables" ]; then
+		echo -e "${gl_huang}注意：${gl_bai}检测到自定义 nftables 规则（${nft_tables}）。"
+		echo "nimbus 只在 iptables / firewalld 中放行了 TCP $new_port，不会改你的 nftables 配置；"
+		echo "请确认这些规则也放行了新端口，否则用新端口可能连不上。"
+	fi
+	return 0
 }
 
 
@@ -3725,6 +3721,13 @@ linux_info() {
 	local hostname=$(uname -n)
 
 	local kernel_version=$(uname -r)
+	local virt_type
+	virt_type=$(systemd-detect-virt 2>/dev/null) || true
+	if [ "$virt_type" = none ]; then
+		virt_type="物理机"
+	elif [ -z "$virt_type" ]; then
+		virt_type=$(LC_ALL=C lscpu 2>/dev/null | awk -F': +' '/^Hypervisor vendor:/ {print $2; exit}')
+	fi
 
 	local congestion_algorithm=$(sysctl -n net.ipv4.tcp_congestion_control)
 	local queue_algorithm=$(sysctl -n net.core.default_qdisc)
@@ -3751,6 +3754,7 @@ linux_info() {
 	echo -e "${gl_cyan}主机名:         ${gl_bai}$hostname"
 	echo -e "${gl_cyan}系统版本:       ${gl_bai}$os_info"
 	echo -e "${gl_cyan}Linux版本:      ${gl_bai}$kernel_version"
+	echo -e "${gl_cyan}主机虚拟化类型: ${gl_bai}${virt_type:-未知}"
 	echo -e "${gl_cyan}-------------"
 	echo -e "${gl_cyan}CPU架构:        ${gl_bai}$cpu_arch"
 	echo -e "${gl_cyan}CPU型号:        ${gl_bai}$cpu_info"
@@ -7169,26 +7173,23 @@ nb_wizard() {
 # ---- 系统工具：可被新机开荒复用的功能 ----
 nb_ssh_port_menu() {
 	root_use
+	local current_port new_port
 
 	while true; do
 		clear
-		sed -i 's/^\s*#\?\s*Port/Port/' /etc/ssh/sshd_config
-
-		# 读取当前的 SSH 端口号
-		local current_port=$(grep -E '^ *Port [0-9]+' /etc/ssh/sshd_config | awk '{print $2}')
-
-		# 打印当前的 SSH 端口号
-		echo -e "当前的 SSH 端口号是:  ${gl_huang}$current_port ${gl_bai}"
+		current_port=$(nb_sshd_opt port)
+		echo -e "当前配置的 SSH 端口号是:  ${gl_huang}${current_port:-未知} ${gl_bai}"
 
 		echo "------------------------"
 		echo "端口号范围1到65535之间的数字。（输入0退出）"
 
 		# 提示用户输入新的 SSH 端口号
-		read -e -p "请输入新的 SSH 端口号: " new_port
+		read -r -e -p "请输入新的 SSH 端口号: " new_port || return 1
 
 		# 判断端口号是否在有效范围内
-		if [[ $new_port =~ ^[0-9]+$ ]]; then  # 检查输入是否为数字
-			if [[ $new_port -ge 1 && $new_port -le 65535 ]]; then
+		if [[ $new_port =~ ^[0-9]{1,5}$ ]]; then
+			new_port=$((10#$new_port))
+			if (( new_port >= 1 && new_port <= 65535 )); then
 				if new_ssh_port "$new_port"; then
 					echo -e "${gl_huang}请保持当前会话，新开终端用端口 $new_port 测试登录成功后再断开${gl_bai}"
 					break

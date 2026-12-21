@@ -219,3 +219,8 @@ Komari 探针安装前检查面板能否连接。
 1.保存防火墙规则时写入的开机自启行带上 PATH=/usr/sbin:/usr/bin:/sbin:/bin 和 iptables-restore -w 5。root crontab 默认 PATH 不含 /usr/sbin，重启后可能找不到 iptables-restore，规则没有恢复。（上游 2442a02）
 2.IPv6 的 ip6tables-restore 同样处理。之前用旧写法添加的 crontab 行会在下次保存规则时被自动替换，重启一次生效。
 ------------------------
+2026-12-22   v1.2.30
+同步上游修复：修改 SSH 端口时验证 sshd 监听，系统信息新增主机虚拟化类型。
+1.系统工具 8 / 新机开荒第 13 步：进入菜单不再改写 SSH 配置。修改前检查端口占用，修改时保留登录认证设置和防火墙软件。修复 ssh.socket 重启参数丢失；重启失败或 sshd 未监听新端口时尝试恢复原配置，再同步 fail2ban。（上游 c0d0bfb）
+2.主菜单 1 / nb info 显示主机虚拟化类型，优先使用 systemd-detect-virt，不可用时尝试 lscpu。（上游 9cabf91）
+------------------------
