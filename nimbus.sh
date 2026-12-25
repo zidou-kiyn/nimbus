@@ -1,7 +1,7 @@
 #!/bin/bash
 # Nimbus · 云服务器工具箱  https://github.com/zidou-kiyn/nimbus
 # Copyright 2026 zidou-kiyn. Licensed under Apache-2.0; derived from kejilion/sh, see NOTICE.
-sh_v="1.2.30"
+sh_v="1.2.31"
 
 
 gl_hui='\e[37m'
@@ -1862,20 +1862,22 @@ nb_apt_source_check() {
 	echo "2. 不切换，继续更新"
 	echo "0. 取消更新"
 	echo "------------------------"
-	read -r -e -p "请输入你的选择 [默认 1]: " choice
+	read -r -e -p "请输入你的选择 [默认 1]: " choice || return 1
 	case "${choice:-1}" in
-		1) nb_apt_set_mirror "$mirror" ;;
+		1) nb_apt_set_mirror "$mirror" || return 1 ;;
 		2) ;;
 		*) return 1 ;;
 	esac
 	return 0
 }
 
-# 修复dpkg中断问题
-fix_dpkg() {
-	pkill -9 -f 'apt|dpkg'
-	rm -f /var/lib/dpkg/lock-frontend /var/lib/dpkg/lock
-	DEBIAN_FRONTEND=noninteractive dpkg --configure -a
+nb_dpkg_check() {
+	local audit
+	audit=$(dpkg --audit) || return 1
+	if [ -n "$audit" ]; then
+		printf '%s\n' "$audit" "请先检查 dpkg 状态。若上次配置中断，待其他包管理任务结束后执行 dpkg --configure -a。"
+		return 1
+	fi
 }
 
 
@@ -1885,18 +1887,30 @@ linux_update() {
 		dnf -y update
 	elif command -v yum &>/dev/null; then
 		yum -y update
-	elif command -v apt &>/dev/null; then
-		fix_dpkg
+	elif command -v apt-get &>/dev/null; then
+		nb_dpkg_check || return 1
 		nb_apt_source_check || { echo "已取消更新"; return 1; }
 		# 连不上的源最多等 20 秒（默认 120 秒，且会逐个尝试 IPv4 / IPv6 地址）
-		DEBIAN_FRONTEND=noninteractive apt -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update -y
-		DEBIAN_FRONTEND=noninteractive apt full-upgrade -y
+		apt-get -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 \
+			-o APT::Update::Error-Mode=any update || return 1
+		DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 \
+			-o Dpkg::Options::=--force-confold --no-remove --with-new-pkgs upgrade -y || return 1
+		local plan
+		plan=$(LC_ALL=C apt-get -s dist-upgrade) || return 1
+		if [ -f /run/reboot-required ]; then
+			echo "系统提示需要重启，请安排维护时间。"
+		fi
+		if grep -qE '^(Inst|Remv) ' <<< "$plan"; then
+			echo "仍有待处理的软件包，请用 apt-get -s dist-upgrade 检查变更后手动处理："
+			grep -E '^(Inst|Remv) ' <<< "$plan"
+			return 1
+		fi
 	elif command -v apk &>/dev/null; then
 		apk update && apk upgrade
 	elif command -v pacman &>/dev/null; then
 		pacman -Syu --noconfirm
 	elif command -v zypper &>/dev/null; then
-		zypper refresh
+		zypper refresh || return 1
 		zypper update
 	elif command -v opkg &>/dev/null; then
 		opkg update
@@ -1929,8 +1943,8 @@ linux_clean() {
 		journalctl --vacuum-size=500M
 
 	elif command -v apt &>/dev/null; then
-		fix_dpkg
-		apt autoremove --purge -y
+		nb_dpkg_check || return 1
+		apt autoremove --purge -y || return 1
 		apt clean -y
 		apt autoclean -y
 		journalctl --rotate
